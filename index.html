@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Generador de placas</title>
+<meta name="claude:search" content="Generador de placas de trofeo para impresión 3D de Distopia Games. Se escriben la primera y la última línea, se ve la placa en 3D al momento y se descarga el archivo STL. Fondo naranja con la placa gris en grande y dos casillas de texto. También: personalizador de placas, configurador de STL.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@800&family=Alegreya+Sans:wght@400;700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ff9a2e,#2a1306);--ink:light-dark(#2b1204,#ffe9d2);--campo:light-dark(#fff6ea,#40200d);--boton:light-dark(#2b1204,#ffb04d);--sobre:light-dark(#fff6ea,#2a1306);--placa:light-dark(#e9e4dc,#d8cfc4)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;min-height:100vh;background:var(--bg);color:var(--ink);font:17px/1.45 "Alegreya Sans",system-ui,sans-serif;overflow-x:clip}
+main{max-width:1180px;margin:auto;padding:20px max(16px,4vw) 32px;display:grid;gap:14px 40px}
+h1{margin:0;font:800 clamp(28px,5vw,46px)/1.05 Cinzel,Georgia,serif;text-wrap:balance}
+#vista{position:relative;height:clamp(270px,78vw,600px)}
+canvas{display:block;width:100%;height:calc(100% - 44px);touch-action:none;cursor:grab}
+canvas:active{cursor:grabbing}
+form{display:grid;gap:14px;align-content:start}
+label{font-weight:700;display:block;margin-bottom:4px}
+input{width:100%;height:52px;padding:0 14px;font:inherit;font-size:20px;color:var(--ink);background:var(--campo);border:2px solid transparent;border-radius:8px}
+button{min-height:52px;padding:0 20px;font:inherit;font-weight:700;font-size:19px;border-radius:8px;border:0;background:var(--boton);color:var(--sobre);cursor:pointer}
+button:disabled{opacity:.5;cursor:default}
+#frente{position:absolute;right:0;bottom:0;min-height:44px;font-size:16px;background:none;color:var(--ink);text-decoration:underline;text-underline-offset:3px;padding:0 6px}
+:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+.nota{margin:4px 0 0;font-size:16px;min-height:1.45em}
+.nota.mal{font-weight:700}
+p{margin:0}
+@media(min-width:860px){main{grid-template-columns:minmax(0,1.7fr) minmax(280px,1fr);padding-top:36px}h1{grid-column:1/-1}#vista{height:min(62vh,560px)}form{align-self:center}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+  <h1>Generador de placas</h1>
+  <div id="vista">
+    <canvas id="lienzo" role="img" aria-label="Vista en 3D de la placa. Arrastra para girarla."></canvas>
+    <button type="button" id="frente">Ver de frente</button>
+  </div>
+  <form id="datos">
+    <div>
+      <label for="linea1">Primera línea</label>
+      <input id="linea1" maxlength="36" value="IX W40K" autocomplete="off" spellcheck="false" aria-describedby="n1">
+      <p class="nota" id="n1"></p>
+    </div>
+    <div>
+      <label for="linea3">Última línea</label>
+      <input id="linea3" maxlength="36" value="Iker Inza" autocomplete="off" spellcheck="false" aria-describedby="n3">
+      <p class="nota" id="n3"></p>
+    </div>
+    <button id="bajar" disabled>Descargar STL</button>
+    <p class="nota" id="estado" role="status">Cargando la placa…</p>
+    <p>39,6 × 26,5 × 3,5 mm. Imprímela en resina, o con boquilla de 0,2 mm.</p>
+  </form>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>
+<script src="placa-datos.js"></script>
+<script src="placa.js"></script>
+<script>
+{
+  const $ = i => document.getElementById(i), estado = t => { $('estado').textContent = t; };
+  const v2 = p => new THREE.Vector2(p[0], p[1]);
+  const triangula = (c, h) => THREE.ShapeUtils.triangulateShape(c.map(v2), h.map(r => r.map(v2)));
+  let actual = null, dibuja = () => {}, malla = null;
+
+  // Vista 3D: si el navegador no tiene WebGL, el STL se puede generar igual
+  function escena() {
+    const lienzo = $('lienzo'), r = new THREE.WebGLRenderer({ canvas: lienzo, antialias: true, alpha: true, preserveDrawingBuffer: true });
+    const e = new THREE.Scene(), cam = new THREE.PerspectiveCamera(28, 1, 1, 400);
+    e.add(new THREE.HemisphereLight(0xffffff, 0x7a4a22, 0.55));
+    const luz = new THREE.DirectionalLight(0xffffff, 0.75); luz.position.set(-30, 34, 26); e.add(luz);
+    malla = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial({ roughness: 0.6, metalness: 0, flatShading: true, vertexColors: true }));
+    e.add(malla);
+    const INI = [-0.22, 0.3]; let [rx, ry] = INI, pide = 0;
+    const pinta = () => {
+      pide = 0;
+      const w = lienzo.clientWidth, h = lienzo.clientHeight; if (!w || !h) return;
+      r.setPixelRatio(Math.min(devicePixelRatio, 2)); r.setSize(w, h, false);
+      cam.aspect = w / h; cam.position.z = Math.max(21.5 / cam.aspect, 15.2) / Math.tan(14 * Math.PI / 180) + 4; cam.updateProjectionMatrix();
+      const m = document.createElement('i'); m.style.color = 'var(--placa)'; document.body.append(m);
+      malla.material.color.setStyle(getComputedStyle(m).color.startsWith('rgb') ? getComputedStyle(m).color : '#e9e4dc'); m.remove();
+      malla.rotation.set(rx, ry, 0); r.render(e, cam);
+    };
+    dibuja = () => { pide = pide || requestAnimationFrame(pinta); };
+    let p = null;
+    lienzo.onpointerdown = ev => { p = [ev.clientX, ev.clientY]; try { lienzo.setPointerCapture(ev.pointerId); } catch {} };
+    lienzo.onpointermove = ev => {
+      if (!p) return;
+      ry += (ev.clientX - p[0]) * 0.01; rx = Math.max(-1.5, Math.min(1.5, rx + (ev.clientY - p[1]) * 0.01));
+      p = [ev.clientX, ev.clientY]; dibuja();
+    };
+    lienzo.onpointerup = lienzo.onpointercancel = () => { p = null; };
+    $('frente').onclick = () => { rx = ry = 0; dibuja(); };
+    const ro = new ResizeObserver(dibuja); ro.observe(lienzo);
+    new MutationObserver(dibuja).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    matchMedia('(prefers-color-scheme: dark)').addEventListener('change', dibuja);
+  }
+
+  const mm = v => v.toFixed(1).replace('.', ',');
+  function nota(id, l) {
+    const f = [...l.faltan], t = [];
+    if (f.length) t.push('No puedo grabar: ' + f.join(' ') + '.');
+    if (l.cap) t.push(l.pequena ? `Letra muy pequeña (${mm(l.cap)} mm): puede perderse al imprimir. Prueba con un texto más corto.` : `Letra de ${mm(l.cap)} mm de alto.`);
+    else t.push('Sin texto en esta línea.');
+    $(id).textContent = t.join(' '); $(id).className = 'nota' + (f.length || l.pequena ? ' mal' : '');
+  }
+
+  function genera() {
+    actual = placa($('linea1').value, $('linea3').value, triangula);
+    nota('n1', actual.l1); nota('n3', actual.l3);
+    $('bajar').disabled = !actual.cerrada;
+    estado(actual.cerrada ? '' : 'Con este texto la pieza no queda bien cerrada. Cambia algún carácter.');
+    if (malla) {
+      const { V, T } = actual, p = new Float32Array(T.length * 3), tono = new Float32Array(p.length);
+      T.forEach((i, k) => { p[3 * k] = V[3 * i] / 1e4; p[3 * k + 1] = V[3 * i + 1] / 1e4; p[3 * k + 2] = V[3 * i + 2] / 1e4 - 1;
+        // El fondo se ve más oscuro que el relieve para que se lea bien
+        tono.fill(0.32 + 0.68 * Math.max(0, Math.min(1, (p[3 * k + 2] - 0.9) / 0.6)), 3 * k, 3 * k + 3); });
+      malla.geometry.dispose(); malla.geometry = new THREE.BufferGeometry();
+      malla.geometry.setAttribute('position', new THREE.BufferAttribute(p, 3)); malla.geometry.setAttribute('color', new THREE.BufferAttribute(tono, 3)); malla.geometry.computeVertexNormals();
+      dibuja();
+    }
+  }
+
+  // Dentro de Claude se guarda con su permiso; en una web normal, con un enlace de descarga
+  const enClaude = !!window.claude?.use, descargas = enClaude ? window.claude.use('downloads') : null;
+  const limpio = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+  $('datos').onsubmit = async ev => {
+    ev.preventDefault();
+    if (!actual?.cerrada) return;
+    const filename = ['Placa', limpio($('linea1').value), limpio($('linea3').value)].filter(Boolean).join('_') + '.stl';
+    const data = new Blob([stl(actual)], { type: 'model/stl' });
+    if (!enClaude) {
+      const a = document.createElement('a'); a.href = URL.createObjectURL(data); a.download = filename; a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10000); return estado('Descargando ' + filename + '.');
+    }
+    estado('Preparando la descarga…');
+    try {
+      const d = await descargas;
+      if (!d) return estado('Aquí no se pueden guardar archivos. Abre la página con la sesión de Claude iniciada.');
+      await d.save({ filename, data }); estado('Guardado: ' + filename + '.');
+    } catch (e) {
+      estado(e?.code === 'declined' ? 'Descarga cancelada.' : e?.code === 'rate_limited' ? 'Ya hay una descarga abierta. Espera un momento y repite.'
+        : e?.code === 'host_unavailable' ? 'Esta app no puede guardar el archivo. Abre la página en el navegador.' : 'No se ha podido guardar el archivo. Prueba en el navegador.');
+    }
+  };
+
+  if (window.THREE && window.placa) {
+    try { escena(); } catch { malla = null; $('frente').hidden = true; }
+    for (const i of ['linea1', 'linea3']) $(i).addEventListener('input', genera);
+    genera();
+  } else estado('No se ha podido cargar la página entera. Recárgala con conexión.');
+}
+</script>
+</body>
+</html>
